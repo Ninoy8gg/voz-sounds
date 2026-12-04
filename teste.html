@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title></title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+    }
+    body {
+      color: #777;
+      font-family: Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    #gate {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 24px;
+      background: #000;
+      text-align: center;
+      transition: opacity .35s ease;
+    }
+    #gate.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #activate {
+      border: 1px solid #292929;
+      border-radius: 8px;
+      background: #050505;
+      color: #777;
+      padding: 14px 18px;
+      font-size: 12px;
+      letter-spacing: 2px;
+    }
+    #activate:active { background: #111; }
+    #message {
+      max-width: 320px;
+      color: #666;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    #message:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main id="gate">
+    <button id="activate" type="button">TOQUE PARA ATIVAR</button>
+    <div id="message">O Chrome vai pedir permissão para usar o microfone.</div>
+  </main>
+
+  <audio id="player" preload="auto"></audio>
+
+  <script>
+    /* ==========================================================
+       CONFIGURAÇÃO DOS 10 SONS
+       - id: identificador interno (pode ser qualquer nome único)
+       - phrase: frase que você precisa falar
+       - file: nome exato do arquivo .mp3 dentro da pasta "songs"
+
+       Deixe phrase como "" para desativar um espaço.
+       Exemplo: songs/la-ele.mp3
+       ========================================================== */
+    const SOUNDS = [
+      { id: "som01", phrase: "Você é lento", file: "youareslow.m4a" },
+      { id: "som02", phrase: "", file: "som02.mp3" },
+      { id: "som03", phrase: "", file: "som03.mp3" },
+      { id: "som04", phrase: "", file: "som04.mp3" },
+      { id: "som05", phrase: "", file: "som05.mp3" },
+      { id: "som06", phrase: "", file: "som06.mp3" },
+      { id: "som07", phrase: "", file: "som07.mp3" },
+      { id: "som08", phrase: "", file: "som08.mp3" },
+      { id: "som09", phrase: "", file: "som09.mp3" },
+      { id: "som10", phrase: "", file: "som10.mp3" }
+    ];
+
+    const gate = document.getElementById("gate");
+    const activateButton = document.getElementById("activate");
+    const message = document.getElementById("message");
+    const player = document.getElementById("player");
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let listening = false;
+    let shouldRestart = false;
+    let restartTimer = null;
+    const lastPlayed = new Map();
+    const COOLDOWN_MS = 1400;
+
+    function normalize(text) {
+      return text
+        .toLocaleLowerCase("pt-BR")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function showMessage(text) {
+      message.textContent = text;
+      gate.classList.remove("hidden");
+      activateButton.textContent = "TENTAR NOVAMENTE";
+      activateButton.disabled = false;
+    }
+
+    function playSound(sound) {
+      const now = Date.now();
+      const previous = lastPlayed.get(sound.id) || 0;
+      if (now - previous < COOLDOWN_MS) return;
+      lastPlayed.set(sound.id, now);
+
+      player.pause();
+      player.src = "songs/" + encodeURIComponent(sound.file);
+      player.currentTime = 0;
+      player.play().catch(() => {
+        shouldRestart = false;
+        listening = false;
+        clearTimeout(restartTimer);
+        if (recognition) {
+          try { recognition.stop(); } catch (error) {}
+        }
+        showMessage("Não consegui tocar " + sound.file + ". Confira se o arquivo está dentro da pasta songs.");
+      });
+    }
+
+    function handleTranscript(transcript) {
+      const spoken = normalize(transcript);
+      if (!spoken) return;
+
+      // Se mais de uma frase aparecer, prioriza a frase cadastrada mais longa.
+      const matches = SOUNDS
+        .filter(sound => sound.phrase.trim() && normalize(sound.phrase))
+        .filter(sound => spoken.includes(normalize(sound.phrase)))
+        .sort((a, b) => normalize(b.phrase).length - normalize(a.phrase).length);
+
+      if (matches.length > 0) playSound(matches[0]);
+    }
+
+    function startRecognition() {
+      if (!shouldRestart || !recognition) return;
+      try {
+        recognition.start();
+      } catch (error) {
+        // O Chrome pode lançar InvalidStateError se já estiver iniciando.
+      }
+    }
+
+    function stopListening() {
+      shouldRestart = false;
+      listening = false;
+      clearTimeout(restartTimer);
+      if (recognition) {
+        try { recognition.stop(); } catch (error) {}
+      }
+      player.pause();
+      gate.classList.remove("hidden");
+      activateButton.textContent = "ATIVAR MICROFONE";
+      message.textContent = "Reconhecimento pausado. Toque no botão para ativar novamente.";
+      activateButton.disabled = false;
+    }
+
+    function activate() {
+      if (!SpeechRecognition) {
+        showMessage("Este Chrome não oferece reconhecimento de voz nesta página. Experimente abrir o arquivo no Google Chrome atualizado e com internet.");
+        return;
+      }
+
+      if (!recognition) {
+        recognition = new SpeechRecognition();
+        recognition.lang = "pt-BR";
+        recognition.continuous = true;
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+
+        recognition.onstart = () => {
+          listening = true;
+          message.textContent = "";
+          gate.classList.add("hidden");
+          activateButton.disabled = false;
+        };
+
+        recognition.onresult = event => {
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            if (event.results[i].isFinal) {
+              handleTranscript(event.results[i][0].transcript);
+            }
+          }
+        };
+
+        recognition.onerror = event => {
+          if (["not-allowed", "service-not-allowed"].includes(event.error)) {
+            shouldRestart = false;
+            showMessage("Permissão do microfone negada. Libere o microfone nas permissões do Chrome e tente novamente.");
+          } else if (event.error === "audio-capture") {
+            shouldRestart = false;
+            showMessage("Não encontrei um microfone disponível neste aparelho.");
+          } else if (event.error === "network") {
+            shouldRestart = false;
+            showMessage("O reconhecimento de voz precisa de conexão com a internet neste navegador. Verifique a conexão e tente novamente.");
+          }
+        };
+
+        recognition.onend = () => {
+          listening = false;
+          if (shouldRestart) {
+            clearTimeout(restartTimer);
+            restartTimer = setTimeout(startRecognition, 500);
+          }
+        };
+      }
+
+      shouldRestart = true;
+      activateButton.disabled = true;
+      message.textContent = "Solicitando acesso ao microfone...";
+      try {
+        recognition.start();
+      } catch (error) {
+        activateButton.disabled = false;
+        showMessage("Não consegui iniciar o microfone. Toque para tentar novamente.");
+      }
+    }
+
+    activateButton.addEventListener("click", activate);
+
+    // Atalho discreto: pressione Esc (ou dê dois toques na tela) para pausar.
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && shouldRestart) stopListening();
+    });
+
+    let lastTap = 0;
+    document.addEventListener("pointerdown", () => {
+      if (!shouldRestart) return;
+      const now = Date.now();
+      if (now - lastTap < 420) stopListening();
+      lastTap = now;
+    });
+  </script>
+</body>
+</html>
